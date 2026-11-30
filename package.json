@@ -1,0 +1,21 @@
+{
+  "name": "sky-ai",
+  "version": "1.0.0",
+  "description": "Sky — a provider-agnostic AI chat assistant with a clean, responsive interface. Zero runtime dependencies.",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test",
+    "check:secrets": "node scripts/check-secrets.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zakadjahra-lgtm/sky-ai-.git"
+  }
+}
