@@ -100,6 +100,11 @@ Images and PDFs are kept in memory only: **after you reload the page, earlier im
 
 Open Sky in Chrome, Edge or Safari and use *Install app* (Settings → *Install the app*) or "Add to Home Screen". Browsers require **HTTPS** for installation, except on `localhost`. See [docs/DEPLOY.md](docs/DEPLOY.md) to host it.
 
+## Windows
+
+Double-click **`Start-Sky.bat`**: it creates `.env` on first run (add your key), starts the server and opens the browser. It needs Node.js 22.13+ installed, **or** use the portable package that already contains `node.exe`:
+GitHub → **Actions → Windows package → Run workflow**, then download `Sky-Windows-x64` from the run's *Artifacts* (it is attached to a Release automatically when you publish one). Unzip and double-click `Start-Sky.bat`. This is a portable folder with a bundled `node.exe`, not a single self-contained `.exe`; the workflow smoke-tests the start-up on a Windows runner, but I could not run it myself.
+
 ## Deploy
 
 [docs/DEPLOY.md](docs/DEPLOY.md) covers Render (one-click blueprint), any Docker host, and a VPS with Docker + Caddy (automatic HTTPS). Sky **refuses to start on a public address without `SKY_ACCESS_TOKEN`**, and shows a login screen asking for it.
