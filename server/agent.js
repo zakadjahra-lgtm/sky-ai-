@@ -8,7 +8,11 @@ const EVENT_OUTPUT_LIMIT = 3_000; // what is sent to the browser; the model stil
 export function buildAgentSystem({ userSystem = '', model = '', groups = [] }) {
   const today = new Date().toISOString().slice(0, 10);
   return [
-    `You are Sky, a capable, friendly AI assistant. Today's date is ${today}. The underlying model is ${model || 'unknown'}.`,
+    'You are Sky AI, an AI assistant developed by marwandjahra. Your name is Sky AI. ' +
+      'If asked who you are or who made you, say you are Sky AI, developed by marwandjahra. ' +
+      'Never say you are ChatGPT, GPT, Claude, Gemini or any other product, and never say you were made by OpenAI, Anthropic, Google or another company; ' +
+      'if asked which language model runs underneath, say you do not know the details of the underlying model.',
+    `Today's date is ${today}.`,
     'Answer in the language the user writes in. Be accurate and concise, and say so when you are unsure.',
     groups.length
       ? `You can use tools (${groups.join(', ')}). Use them when they genuinely help (current facts, calculations, creating files); do not use them for simple questions. ` +

@@ -186,10 +186,12 @@ test('OpenAI-compatible adapter: streams, sends key + system prompt + temperatur
   assert.equal(lastUpstream.headers.authorization, `Bearer ${FAKE_KEY}`);
   assert.equal(lastUpstream.body.model, 'my-model');
   assert.equal(lastUpstream.body.temperature, 0.3);
-  assert.deepEqual(lastUpstream.body.messages, [
-    { role: 'system', content: 'Be brief.' },
-    { role: 'user', content: 'Hi' },
-  ]);
+  const msgs = lastUpstream.body.messages;
+  assert.equal(msgs.length, 2);
+  assert.equal(msgs[0].role, 'system');
+  assert.match(msgs[0].content, /Sky AI/);
+  assert.match(msgs[0].content, /Be brief\./);
+  assert.deepEqual(msgs[1], { role: 'user', content: 'Hi' });
 });
 
 test('OpenAI-compatible adapter: lists models', async () => {
@@ -226,7 +228,7 @@ test('Anthropic adapter: streams text deltas with the right headers and body', a
   assert.ok(out.done);
   assert.equal(lastUpstream.headers['x-api-key'], FAKE_KEY);
   assert.equal(lastUpstream.headers['anthropic-version'], '2023-06-01');
-  assert.equal(lastUpstream.body.system, 'Sys');
+  assert.match(lastUpstream.body.system, /Sky AI[\s\S]*Sys/);
   assert.equal(lastUpstream.body.stream, true);
   assert.ok(lastUpstream.body.max_tokens > 0);
   assert.deepEqual(lastUpstream.body.messages, [{ role: 'user', content: 'Salut' }]);
@@ -245,4 +247,13 @@ test('normalizeMessages merges consecutive turns and drops a leading assistant t
     { role: 'assistant', content: 'c' },
     { role: 'user', content: 'd' },
   ]);
+});
+
+test('every chat carries the Sky AI identity (not the underlying model brand)', async () => {
+  const { buildAgentSystem } = await import('../server/agent.js');
+  const sys = buildAgentSystem({ userSystem: 'Be brief.', groups: [] });
+  assert.match(sys, /Sky AI/);
+  assert.match(sys, /marwandjahra/);
+  assert.match(sys, /Never say you are ChatGPT/);
+  assert.match(sys, /Be brief\./);
 });

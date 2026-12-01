@@ -236,7 +236,8 @@ async function handleChat(req, res) {
     }
   }
   const agentMode = Boolean(provider.supportsTools) && groupIds.length > 0;
-  if (agentMode) system = buildAgentSystem({ userSystem: system, model, groups: groupIds });
+  // Every provider gets Sky's identity; tool instructions are added only in agent mode.
+  system = buildAgentSystem({ userSystem: system, model, groups: agentMode ? groupIds : [] });
 
   const ac = new AbortController();
   res.on('close', () => {

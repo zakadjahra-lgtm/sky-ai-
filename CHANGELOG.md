@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2 — 2026-12-01
+
+- **Identity:** Sky now always introduces itself as Sky AI by marwandjahra, on every provider, instead of the underlying model's brand (it answered "I am ChatGPT" with an OpenAI-compatible provider).
+
 ## 1.1.1 — 2026-12-01
 
 - **Windows:** single-file `Sky.exe` (Node single executable, UI embedded) built, smoke-tested and published by GitHub Actions on a Windows runner. First run creates `.env` next to the exe and opens the browser. Code execution is disabled in the exe.

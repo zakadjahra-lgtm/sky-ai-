@@ -142,7 +142,8 @@ test('end to end: an image reaches an OpenAI-compatible provider as image_url; a
     messages: [{ role: 'user', content: 'What is it?', attachments: [{ kind: 'image', name: 'a.png', mediaType: 'image/png', data: PNG }] }],
   });
   assert.equal((await readEvents(ok)).text, 'ok');
-  assert.equal(lastOpenAI.messages[0].content[1].type, 'image_url');
+  const userMsg = lastOpenAI.messages.find((m) => m.role === 'user');
+  assert.equal(userMsg.content[1].type, 'image_url');
 
   const pdf = await app.post('/api/chat', {
     provider: 'custom', model: 'm',

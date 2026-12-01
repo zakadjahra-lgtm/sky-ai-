@@ -1,6 +1,6 @@
 {
   "name": "sky-ai",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Sky — a provider-agnostic AI chat assistant with a clean, responsive interface. Zero runtime dependencies.",
   "type": "module",
   "license": "MIT",
