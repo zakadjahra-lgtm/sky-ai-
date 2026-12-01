@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, realpath, rm, stat, writeFile, lstat } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { baseDir } from '../paths.js';
 
 const MAX_WRITE_BYTES = 1_000_000;
 const MAX_READ_BYTES = 200_000;
@@ -8,7 +8,7 @@ const MAX_FILES = 500;
 const MAX_DEPTH = 4;
 
 export const defaultWorkspaceDir = () =>
-  path.resolve(process.env.SKY_WORKSPACE || path.join(path.dirname(fileURLToPath(import.meta.url)), '../../workspace'));
+  path.resolve(process.env.SKY_WORKSPACE || path.join(baseDir(), 'workspace'));
 
 /**
  * A confined folder where the assistant can create and read files.

@@ -1,0 +1,88 @@
+name: Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - 'public/**'
+      - 'scripts/build-exe.mjs'
+      - '.github/workflows/windows-exe.yml'
+      - 'package.json'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build Sky.exe
+        run: |
+          npm install --no-save --no-package-lock esbuild postject
+          node scripts/build-exe.mjs
+
+      - name: Smoke test the exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'sky-smoke'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item dist\Sky.exe $dir
+          $env:PORT = '3911'
+          $env:SKY_NO_BROWSER = '1'
+          $proc = Start-Process -FilePath (Join-Path $dir 'Sky.exe') -WorkingDirectory $dir -PassThru `
+            -RedirectStandardOutput (Join-Path $dir 'out.txt') -RedirectStandardError (Join-Path $dir 'err.txt')
+          try {
+            $ok = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              Start-Sleep -Seconds 1
+              try { $h = Invoke-RestMethod http://127.0.0.1:3911/api/health; if ($h.ok) { $ok = $true; break } } catch {}
+            }
+            if (-not $ok) { throw 'Sky.exe did not become healthy' }
+
+            $index = Invoke-WebRequest http://127.0.0.1:3911/ -UseBasicParsing
+            if ($index.Content -notmatch '<title>') { throw 'index.html not served' }
+            $png = Invoke-WebRequest http://127.0.0.1:3911/assets/sky.png -UseBasicParsing
+            if ($png.Headers['Content-Type'] -notmatch 'image/png' -or $png.RawContentLength -lt 1000) { throw 'sky.png not served' }
+            $js = Invoke-WebRequest http://127.0.0.1:3911/js/app.js -UseBasicParsing
+            if ($js.Content.Length -lt 1000) { throw 'app.js not served' }
+            try { Invoke-WebRequest 'http://127.0.0.1:3911/..%5C..%5Cetc' -UseBasicParsing | Out-Null; throw 'traversal not blocked' } catch { if ($_.Exception.Message -eq 'traversal not blocked') { throw } }
+
+            $body = '{"provider":"demo","messages":[{"role":"user","content":"hello"}]}'
+            $chat = Invoke-WebRequest http://127.0.0.1:3911/api/chat -Method Post -Body $body -ContentType 'application/json' -UseBasicParsing
+            if ($chat.Content.Length -lt 10) { throw 'demo chat returned nothing' }
+
+            if (-not (Test-Path (Join-Path $dir '.env'))) { throw 'first-run .env was not created' }
+            Write-Host 'Smoke test passed'
+          } finally {
+            Get-Content (Join-Path $dir 'out.txt') -ErrorAction SilentlyContinue
+            Get-Content (Join-Path $dir 'err.txt') -ErrorAction SilentlyContinue
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sky-windows
+          path: dist/Sky.exe
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          $tag = "v$version"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag dist\Sky.exe --target $env:GITHUB_SHA --title "Sky $version" --notes-file CHANGELOG.md
+          } else {
+            gh release upload $tag dist\Sky.exe --clobber
+          }

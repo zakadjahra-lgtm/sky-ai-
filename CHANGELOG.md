@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1 — 2026-12-01
+
+- **Windows:** single-file `Sky.exe` (Node single executable, UI embedded) built, smoke-tested and published by GitHub Actions on a Windows runner. First run creates `.env` next to the exe and opens the browser. Code execution is disabled in the exe.
+- Server no longer depends on file layout (bundle-friendly), no top-level await.
+
 ## 1.1.0 — 2026-12-01
 
 Sky becomes an agent you can install and host.

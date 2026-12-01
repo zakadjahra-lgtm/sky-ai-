@@ -1,16 +1,14 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { readFile, stat } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
+import { cleanRelPath, readPublic } from './assets.js';
 import { getProvider, listProviders } from './providers/index.js';
 import { ProviderError } from './errors.js';
 import { AttachmentError, validateAttachments } from './attachments.js';
 import { buildAgentSystem, runAgent } from './agent.js';
 import { listCapabilities, resolveGroups } from './tools/index.js';
 import { createWorkspace } from './tools/workspace.js';
-
-const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 
 const MAX_BODY_BYTES = 1_000_000;
 const MAX_CHAT_BODY_BYTES = 26_000_000; // room for base64 attachments
@@ -343,22 +341,13 @@ async function serveStatic(req, res, url) {
     throw new HttpError(400, 'Bad path');
   }
   if (pathname.includes('\0')) throw new HttpError(400, 'Bad path');
-  if (pathname === '/') pathname = '/index.html';
+  const rel = cleanRelPath(pathname);
+  if (!rel) throw new HttpError(404, 'Not found');
 
-  const file = path.resolve(PUBLIC_DIR, `.${pathname}`);
-  if (file !== PUBLIC_DIR && !file.startsWith(PUBLIC_DIR + path.sep)) throw new HttpError(404, 'Not found');
-
-  let info;
-  try {
-    info = await stat(file);
-  } catch {
-    throw new HttpError(404, 'Not found');
-  }
-  if (!info.isFile()) throw new HttpError(404, 'Not found');
-
-  const data = await readFile(file);
+  const data = await readPublic(rel);
+  if (!data) throw new HttpError(404, 'Not found');
   res.writeHead(200, {
-    'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+    'content-type': MIME[path.extname(rel).toLowerCase()] || 'application/octet-stream',
     'content-length': data.length,
     'cache-control': 'no-cache',
   });

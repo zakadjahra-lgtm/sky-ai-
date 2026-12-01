@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { isSea } from '../paths.js';
 
 /** Name of Node's permission-model flag for the running version. */
 export function permissionFlag(version = process.versions.node) {
@@ -11,7 +12,8 @@ export function permissionFlag(version = process.versions.node) {
 }
 
 /** The permission model is only relied on where it is stable (Node 22.13+, 23.5+, 24+). */
-export const codeExecSupported = (version = process.versions.node) => permissionFlag(version) === '--permission';
+// Inside Sky.exe process.execPath is the app itself, so it cannot be used to spawn a plain Node.
+export const codeExecSupported = (version = process.versions.node) => !isSea() && permissionFlag(version) === '--permission';
 
 /**
  * Run a JavaScript snippet in a separate Node process:

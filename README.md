@@ -102,8 +102,11 @@ Open Sky in Chrome, Edge or Safari and use *Install app* (Settings → *Install 
 
 ## Windows
 
-Double-click **`Start-Sky.bat`**: it creates `.env` on first run (add your key), starts the server and opens the browser. It needs Node.js 22.13+ installed, **or** use the portable package that already contains `node.exe`:
-GitHub → **Actions → Windows package → Run workflow**, then download `Sky-Windows-x64` from the run's *Artifacts* (it is attached to a Release automatically when you publish one). Unzip and double-click `Start-Sky.bat`. This is a portable folder with a bundled `node.exe`, not a single self-contained `.exe`; the workflow smoke-tests the start-up on a Windows runner, but I could not run it myself.
+Download **`Sky.exe`** from the [Releases page](https://github.com/zakadjahra-lgtm/sky-ai-/releases) and double-click it. It is a single file with the UI embedded: on first run it creates `.env` next to the exe (add your `ANTHROPIC_API_KEY`, then restart) and opens your browser at `http://127.0.0.1:3000`. Without a key it runs the offline demo. Workspace files go in a `workspace` folder next to the exe.
+
+Windows SmartScreen may warn because the exe is unsigned: *More info → Run anyway*. The JavaScript code-execution tool is disabled in the exe (needs a separate Node); web search, page reading, files and attachments work.
+
+The exe is built by GitHub Actions (**Actions → Windows EXE**) on a Windows runner, which also starts it and checks the page and demo chat before publishing. I could not run the exe myself. If you prefer, **`Start-Sky.bat`** still starts Sky from source with an installed Node.js 22.13+.
 
 ## Deploy
 
