@@ -47,8 +47,9 @@ before(async () => {
       if (req.url === '/anthropic/v1/messages') {
         return sse(res, [
           `event: message_start\ndata: ${JSON.stringify({ type: 'message_start' })}\n\n`,
-          `event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'Bon' } })}\n\n`,
-          `event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'jour' } })}\n\n`,
+          `event: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })}\n\n`,
+          `event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Bon' } })}\n\n`,
+          `event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'jour' } })}\n\n`,
           `event: message_stop\ndata: ${JSON.stringify({ type: 'message_stop' })}\n\n`,
         ]);
       }

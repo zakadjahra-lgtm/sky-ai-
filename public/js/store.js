@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS = {
   models: {}, // providerId -> model name
   temperature: null, // null = provider default
   systemPrompt: '',
+  tools: {}, // groupId -> false when the user switched it off (default: on when available)
   theme: 'auto',
   lang: 'ar',
 };

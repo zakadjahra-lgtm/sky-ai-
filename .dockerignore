@@ -1,0 +1,10 @@
+.git
+.github
+node_modules
+.env
+.env.*
+!.env.example
+workspace
+test
+scripts
+*.log

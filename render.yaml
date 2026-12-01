@@ -1,0 +1,19 @@
+# Render blueprint: https://render.com/docs/blueprint-spec
+# Create a new "Blueprint" on Render from this repository, then fill in ANTHROPIC_API_KEY.
+# SKY_ACCESS_TOKEN is generated for you (find it in the service's Environment tab).
+# The free plan has no persistent disk: files the assistant writes disappear on restart.
+services:
+  - type: web
+    name: sky-ai
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: SKY_TRUST_PROXY
+        value: "1"
+      - key: SKY_ACCESS_TOKEN
+        generateValue: true
+      - key: ANTHROPIC_API_KEY
+        sync: false

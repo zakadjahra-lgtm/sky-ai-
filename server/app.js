@@ -5,10 +5,15 @@ import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { getProvider, listProviders } from './providers/index.js';
 import { ProviderError } from './errors.js';
+import { AttachmentError, validateAttachments } from './attachments.js';
+import { buildAgentSystem, runAgent } from './agent.js';
+import { listCapabilities, resolveGroups } from './tools/index.js';
+import { createWorkspace } from './tools/workspace.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 
 const MAX_BODY_BYTES = 1_000_000;
+const MAX_CHAT_BODY_BYTES = 26_000_000; // room for base64 attachments
 const MAX_MESSAGES = 100;
 const MAX_TOTAL_CHARS = 400_000;
 const MAX_SYSTEM_CHARS = 8_000;
@@ -56,7 +61,7 @@ function sendJson(res, status, obj) {
   res.end(body);
 }
 
-async function readJson(req) {
+async function readJson(req, limit = MAX_BODY_BYTES) {
   if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
     throw new HttpError(415, 'Content-Type must be application/json');
   }
@@ -64,7 +69,7 @@ async function readJson(req) {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY_BYTES) throw new HttpError(413, 'Request body too large');
+    if (size > limit) throw new HttpError(413, 'Request body too large');
     chunks.push(chunk);
   }
   try {
@@ -94,14 +99,29 @@ function sameOrigin(req) {
   }
 }
 
+const clientIp = (req) =>
+  (process.env.SKY_TRUST_PROXY === '1' && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) ||
+  req.socket.remoteAddress ||
+  'unknown';
+
+/** Failed-token attempts per IP, to slow down guessing. */
+const authFails = new Map();
+function authBlocked(req) {
+  const list = (authFails.get(clientIp(req)) || []).filter((t) => Date.now() - t < 60_000);
+  return list.length >= 10;
+}
+function noteAuthFailure(req) {
+  const ip = clientIp(req);
+  const list = (authFails.get(ip) || []).filter((t) => Date.now() - t < 60_000);
+  list.push(Date.now());
+  authFails.set(ip, list);
+}
+
 /** Tiny in-memory sliding-window limiter (per client IP). */
 const hits = new Map();
 function rateLimited(req) {
   const limit = Number(process.env.SKY_RATE_LIMIT) || 30; // chat requests / minute / IP
-  const ip =
-    (process.env.SKY_TRUST_PROXY === '1' && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) ||
-    req.socket.remoteAddress ||
-    'unknown';
+  const ip = clientIp(req);
   const now = Date.now();
   const recent = (hits.get(ip) || []).filter((t) => now - t < 60_000);
   recent.push(now);
@@ -109,6 +129,7 @@ function rateLimited(req) {
   return recent.length > limit;
 }
 setInterval(() => {
+  authFails.clear();
   const now = Date.now();
   for (const [ip, list] of hits) {
     const recent = list.filter((t) => now - t < 60_000);
@@ -118,23 +139,46 @@ setInterval(() => {
 }, 60_000).unref();
 
 /** Validate the client's message list and merge consecutive same-role turns. */
-export function normalizeMessages(input) {
+export function normalizeMessages(input, caps = {}) {
   if (!Array.isArray(input) || input.length === 0) throw new HttpError(400, 'messages must be a non-empty array');
   if (input.length > MAX_MESSAGES) throw new HttpError(400, `Too many messages (max ${MAX_MESSAGES})`);
 
-  let total = 0;
+  const tally = { chars: 0, count: 0, b64: 0 };
   const out = [];
   for (const m of input) {
     if (!m || (m.role !== 'user' && m.role !== 'assistant') || typeof m.content !== 'string') {
       throw new HttpError(400, 'Each message needs role "user"|"assistant" and string content');
     }
     const content = m.content.trim();
-    if (!content) continue;
-    total += content.length;
-    if (total > MAX_TOTAL_CHARS) throw new HttpError(413, 'Conversation too long');
+    let attachments = [];
+    if (m.attachments != null) {
+      if (m.role !== 'user') throw new HttpError(400, 'Only user messages can have attachments');
+      try {
+        attachments = validateAttachments(m.attachments, tally);
+      } catch (err) {
+        if (err instanceof AttachmentError) throw new HttpError(400, err.message);
+        throw err;
+      }
+    }
+    if (caps.pdf === false && attachments.some((a) => a.kind === 'pdf')) {
+      throw new HttpError(400, 'This provider does not accept PDF files. Attach text or images instead.');
+    }
+    if (caps.vision === false && attachments.some((a) => a.kind === 'image')) {
+      throw new HttpError(400, 'This provider does not accept images.');
+    }
+    if (!content && !attachments.length) continue;
+    tally.chars += content.length;
+    if (tally.chars > MAX_TOTAL_CHARS) throw new HttpError(413, 'Conversation too long');
+
     const prev = out[out.length - 1];
-    if (prev && prev.role === m.role) prev.content += `\n\n${content}`;
-    else out.push({ role: m.role, content });
+    if (prev && prev.role === m.role) {
+      prev.content = [prev.content, content].filter(Boolean).join('\n\n');
+      if (attachments.length) prev.attachments = [...(prev.attachments || []), ...attachments];
+    } else {
+      const msg = { role: m.role, content };
+      if (attachments.length) msg.attachments = attachments;
+      out.push(msg);
+    }
   }
   while (out.length && out[0].role !== 'user') out.shift(); // providers require a user turn first
   if (!out.length) throw new HttpError(400, 'No user message to answer');
@@ -144,8 +188,13 @@ export function normalizeMessages(input) {
 
 /* ------------------------------------------------------------------- routes */
 
+/** Providers yield plain strings (text deltas); the agent yields event objects. */
+async function* asEvents(gen) {
+  for await (const v of gen) yield typeof v === 'string' ? { delta: v } : v;
+}
+
 async function handleChat(req, res) {
-  const body = await readJson(req);
+  const body = await readJson(req, MAX_CHAT_BODY_BYTES);
 
   const provider = getProvider(body.provider);
   if (!provider) throw new HttpError(400, 'Unknown provider');
@@ -172,16 +221,34 @@ async function handleChat(req, res) {
     temperature = body.temperature;
   }
 
-  const messages = normalizeMessages(body.messages);
+  const info = provider.info();
+  const messages = normalizeMessages(body.messages, { pdf: info.pdf, vision: info.vision });
+
+  // Agent mode: only for providers that support tool use, only for known tool groups.
+  let groupIds = [];
+  if (body.tools != null) {
+    if (!Array.isArray(body.tools) || body.tools.length > 10 || body.tools.some((g) => typeof g !== 'string')) {
+      throw new HttpError(400, 'tools must be an array of tool group ids');
+    }
+    groupIds = [...new Set(body.tools)];
+    try {
+      groupIds = resolveGroups(groupIds).groups; // validates ids, drops groups disabled on this server
+    } catch (err) {
+      throw new HttpError(400, err.message);
+    }
+  }
+  const agentMode = Boolean(provider.supportsTools) && groupIds.length > 0;
+  if (agentMode) system = buildAgentSystem({ userSystem: system, model, groups: groupIds });
 
   const ac = new AbortController();
   res.on('close', () => {
     if (!res.writableEnded) ac.abort();
   });
 
-  const iterator = provider
-    .stream({ messages, system, model, temperature, signal: ac.signal })
-    [Symbol.asyncIterator]();
+  const source = agentMode
+    ? runAgent({ provider, messages, system, model, temperature, groupIds, signal: ac.signal })
+    : provider.stream({ messages, system, model, temperature, signal: ac.signal });
+  const iterator = asEvents(source)[Symbol.asyncIterator]();
 
   // Pull the first chunk BEFORE sending headers so early failures get a real HTTP status.
   let first;
@@ -206,7 +273,7 @@ async function handleChat(req, res) {
     let step = first;
     while (!step.done) {
       if (ac.signal.aborted) break;
-      send({ delta: step.value });
+      send(step.value);
       step = await iterator.next();
     }
     if (!ac.signal.aborted) send({ done: true });
@@ -230,6 +297,42 @@ async function handleModels(url, res) {
     if (err instanceof ProviderError) throw new HttpError(err.status >= 400 && err.status < 600 ? err.status : 502, err.message);
     throw new HttpError(502, 'Could not list models');
   }
+}
+
+async function handleFiles(req, res, url) {
+  const ws = createWorkspace();
+  const prefix = '/api/files';
+  if (url.pathname === prefix || url.pathname === `${prefix}/`) {
+    if (req.method !== 'GET') throw new HttpError(405, 'Method not allowed');
+    return sendJson(res, 200, { files: await ws.list() });
+  }
+  let rel;
+  try {
+    rel = decodeURIComponent(url.pathname.slice(prefix.length + 1));
+  } catch {
+    throw new HttpError(400, 'Bad path');
+  }
+  try {
+    if (req.method === 'GET') {
+      const f = await ws.locate(rel);
+      const data = await readFile(f.full);
+      const filename = path.basename(f.name).replace(/[^\w.-]+/g, '_');
+      res.writeHead(200, {
+        'content-type': 'application/octet-stream',
+        'content-length': data.length,
+        'content-disposition': `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(path.basename(f.name))}`,
+        'cache-control': 'no-store',
+      });
+      return res.end(data);
+    }
+    if (req.method === 'DELETE') {
+      await ws.remove(rel);
+      return sendJson(res, 200, { ok: true });
+    }
+  } catch (err) {
+    throw new HttpError(err.code === 'ENOENT' || /not found/i.test(err.message) ? 404 : 400, err.message);
+  }
+  throw new HttpError(405, 'Method not allowed');
 }
 
 async function serveStatic(req, res, url) {
@@ -279,13 +382,21 @@ export function createApp() {
         return sendJson(res, 200, { ok: true, authRequired: Boolean(process.env.SKY_ACCESS_TOKEN) });
       }
 
-      if (!authorized(req)) throw new HttpError(401, 'Access token required');
-      if (req.method === 'POST' && !sameOrigin(req)) throw new HttpError(403, 'Cross-origin request blocked');
+      if (authBlocked(req)) throw new HttpError(429, 'Too many failed attempts, wait a minute');
+      if (!authorized(req)) {
+        noteAuthFailure(req);
+        throw new HttpError(401, 'Access token required');
+      }
+      if (req.method !== 'GET' && !sameOrigin(req)) throw new HttpError(403, 'Cross-origin request blocked');
 
       if (url.pathname === '/api/providers' && req.method === 'GET') {
         return sendJson(res, 200, { providers: listProviders().map((p) => p.info()) });
       }
       if (url.pathname === '/api/models' && req.method === 'GET') return await handleModels(url, res);
+      if (url.pathname === '/api/capabilities' && req.method === 'GET') {
+        return sendJson(res, 200, { tools: listCapabilities() });
+      }
+      if (url.pathname === '/api/files' || url.pathname.startsWith('/api/files/')) return await handleFiles(req, res, url);
       if (url.pathname === '/api/chat' && req.method === 'POST') {
         if (rateLimited(req)) throw new HttpError(429, 'Too many requests, slow down');
         return await handleChat(req, res);
@@ -293,7 +404,10 @@ export function createApp() {
       throw new HttpError(404, 'Not found');
     } catch (err) {
       if (res.headersSent) return res.end();
-      if (err instanceof HttpError) return sendJson(res, err.status, { error: err.message });
+      if (err instanceof HttpError) {
+        if (err.status === 413) res.setHeader('connection', 'close'); // do not reuse a socket with an unread body
+        return sendJson(res, err.status, { error: err.message });
+      }
       console.error('[sky] unhandled error:', err?.message);
       sendJson(res, 500, { error: 'Unexpected server error' });
     }

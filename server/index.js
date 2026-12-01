@@ -10,9 +10,16 @@ try {
 
 const { createApp } = await import('./app.js');
 const { listProviders } = await import('./providers/index.js');
+const { exposureProblem } = await import('./exposure.js');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
+
+const problem = exposureProblem({ host: HOST, token: process.env.SKY_ACCESS_TOKEN, allowOpen: process.env.SKY_ALLOW_OPEN === '1' });
+if (problem) {
+  console.error(`\n  ${problem}\n`);
+  process.exit(1);
+}
 
 const server = createApp();
 server.listen(PORT, HOST, () => {
@@ -21,10 +28,8 @@ server.listen(PORT, HOST, () => {
   console.log(ready.length ? `  Configured providers: ${ready.join(', ')}` : '  No provider configured yet: only the offline demo is available.');
   console.log('  See .env.example to add an API key.\n');
 
-  const loopback = ['127.0.0.1', 'localhost', '::1'].includes(HOST);
-  if (!loopback && !process.env.SKY_ACCESS_TOKEN) {
-    console.warn('  WARNING: Sky is reachable from the network and SKY_ACCESS_TOKEN is not set.');
-    console.warn('  Anyone who can reach this port can spend your API credits. Set SKY_ACCESS_TOKEN.\n');
+  if (process.env.SKY_ALLOW_OPEN === '1' && !process.env.SKY_ACCESS_TOKEN) {
+    console.warn('  WARNING: running without SKY_ACCESS_TOKEN on a network address (SKY_ALLOW_OPEN=1).\n');
   }
 });
 

@@ -8,6 +8,7 @@
   <meta name="theme-color" content="#609bd3">
   <link rel="icon" type="image/png" href="/assets/favicon.png">
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/css/style.css">
   <script type="module" src="/js/app.js"></script>
 </head>
@@ -45,13 +46,29 @@
 
       <form class="composer-wrap" id="composer" autocomplete="off">
         <div class="composer">
-          <textarea id="input" rows="1" maxlength="20000" data-i18n-ph="placeholder" data-i18n-label="placeholder"></textarea>
-          <button type="submit" class="send-btn" id="sendBtn" data-i18n-label="send"></button>
+          <div class="attach-bar" id="attachBar" hidden></div>
+          <div class="composer-row">
+            <button type="button" class="icon-btn" id="attachBtn" data-i18n-label="attach"></button>
+            <textarea id="input" rows="1" maxlength="20000" data-i18n-ph="placeholder" data-i18n-label="placeholder"></textarea>
+            <button type="submit" class="send-btn" id="sendBtn" data-i18n-label="send"></button>
+          </div>
         </div>
+        <div class="composer-hint" id="composerHint" hidden></div>
+        <input type="file" id="fileInput" multiple hidden>
       </form>
 
       <section class="settings-view" id="settingsView" hidden></section>
     </main>
+  </div>
+  <div class="drop-overlay" id="dropOverlay" hidden><span data-i18n="dropHere"></span></div>
+  <div class="unlock" id="unlock" hidden>
+    <form class="unlock-card" id="unlockForm">
+      <img src="/assets/sky.png" alt="Sky" width="64" height="64">
+      <h2 data-i18n="unlockTitle"></h2>
+      <input type="password" id="unlockInput" class="field" autocomplete="current-password" required>
+      <button type="submit" class="btn primary block" data-i18n="unlockBtn"></button>
+      <div class="msg-error" id="unlockErr" role="alert" hidden></div>
+    </form>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>

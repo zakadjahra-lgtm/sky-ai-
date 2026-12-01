@@ -1,0 +1,9 @@
+# Caddy gets and renews HTTPS certificates automatically.
+# Replace sky.example.com with your domain (its DNS must point at this server).
+sky.example.com {
+	encode gzip
+	reverse_proxy 127.0.0.1:3000 {
+		# Stream answers token by token instead of buffering them.
+		flush_interval -1
+	}
+}

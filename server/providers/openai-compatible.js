@@ -1,5 +1,6 @@
 import { parseSSE } from '../sse.js';
 import { ProviderError, scrub, upstream } from '../errors.js';
+import { toOpenAIMessage } from '../attachments.js';
 
 /**
  * Factory for any service that speaks the OpenAI "chat/completions" protocol:
@@ -30,6 +31,9 @@ export function createOpenAICompatible(cfg) {
         needsKey: cfg.needsKey !== false,
         defaultModel: this.defaultModel(),
         envVars: [cfg.keyEnv, cfg.baseUrlEnv, cfg.modelEnv].filter(Boolean),
+        tools: false,
+        vision: true, // sent as image_url; the chosen model must support vision
+        pdf: false,
       };
     },
     configured() {
@@ -47,10 +51,11 @@ export function createOpenAICompatible(cfg) {
     },
     async *stream({ messages, system, model, temperature, signal }) {
       const secrets = [apiKey()];
+      const converted = messages.map(toOpenAIMessage);
       const body = {
         model,
         stream: true,
-        messages: system ? [{ role: 'system', content: system }, ...messages] : messages,
+        messages: system ? [{ role: 'system', content: system }, ...converted] : converted,
       };
       if (typeof temperature === 'number') body.temperature = temperature;
 

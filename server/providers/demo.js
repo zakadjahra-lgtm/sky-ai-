@@ -22,6 +22,9 @@ export function createDemo() {
         needsKey: false,
         defaultModel: 'demo',
         envVars: [],
+        tools: false,
+        vision: true,
+        pdf: true,
       };
     },
     configured: () => true,
@@ -30,7 +33,9 @@ export function createDemo() {
       return ['demo'];
     },
     async *stream({ messages, signal }) {
-      const last = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
+      const lastMsg = [...messages].reverse().find((m) => m.role === 'user');
+      const last = lastMsg?.content || '';
+      const files = (lastMsg?.attachments || []).map((a) => `\`${a.name}\``);
       const quote = last.split('\n').slice(0, 3).join('\n> ').slice(0, 300);
       const text = [
         '## Sky demo mode',
@@ -39,6 +44,7 @@ export function createDemo() {
         '',
         `You wrote:`,
         `> ${quote}`,
+        ...(files.length ? ['', `Received ${files.length} attachment(s): ${files.join(', ')} (the demo does not read them).`] : []),
         '',
         '### What the interface can render',
         '',

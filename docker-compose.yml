@@ -1,0 +1,20 @@
+# docker compose up -d --build
+# Requires a .env file next to this one with at least SKY_ACCESS_TOKEN and one provider key.
+services:
+  sky:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3000
+      SKY_WORKSPACE: /data/workspace
+    ports:
+      # Bound to localhost: put a reverse proxy with HTTPS in front (see deploy/Caddyfile).
+      # Change to "3000:3000" only if you really want direct access from the network.
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - sky-data:/data
+
+volumes:
+  sky-data:

@@ -1,28 +1,14 @@
 import { renderMarkdown } from './markdown.js';
 import { LANGS, dirOf, getLang, setLang, t } from './i18n.js';
 import { icons } from './icons.js';
+import { $, h } from './dom.js';
+import { MAX_ATTACHMENTS, formatSize, persistable, prepareFile } from './attachments.js';
+import { toolNode } from './steps.js';
 import {
   getToken, loadChats, loadSettings, newChat, saveChats, saveSettings, setToken, titleFrom,
 } from './store.js';
 
 /* ------------------------------------------------------------------ helpers */
-const $ = (sel, root = document) => root.querySelector(sel);
-
-function h(tag, props = {}, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (v == null || v === false) continue;
-    if (k === 'class') el.className = v;
-    else if (k === 'html') el.innerHTML = v;
-    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else el.setAttribute(k, v === true ? '' : v);
-  }
-  for (const kid of kids.flat()) {
-    if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(kid));
-  }
-  return el;
-}
-
 const iconBtn = (name, label, onclick, cls = '') =>
   h('button', { type: 'button', class: `icon-btn ${cls}`.trim(), 'aria-label': label, title: label, html: icons[name], onclick });
 
@@ -32,7 +18,7 @@ function toast(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
 }
 
 async function copyText(text) {
@@ -54,14 +40,17 @@ async function copyText(text) {
   }
 }
 
-function download(filename, text, type) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+function downloadBlob(filename, blob) {
+  const url = URL.createObjectURL(blob);
   const a = h('a', { href: url, download: filename });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+const download = (filename, text, type) => downloadBlob(filename, new Blob([text], { type }));
+
+const uuid = () => crypto.randomUUID?.() || `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 
 /* -------------------------------------------------------------------- state */
 const state = {
@@ -69,22 +58,34 @@ const state = {
   chats: loadChats(),
   currentId: null,
   providers: [],
+  capabilities: [], // tool groups offered by the server
   authRequired: false,
   unauthorized: false,
   offline: false,
   streaming: false,
   controller: null,
   search: '',
+  pending: [], // attachments waiting to be sent
+  installPrompt: null,
 };
+const attachData = new Map(); // messageId -> full attachments (base64) kept for this session only
+const openTools = new Set(); // tool step ids the user expanded
 setLang(state.settings.lang);
 
 const currentChat = () => state.chats.find((c) => c.id === state.currentId) || null;
 
 let saveTimer;
+let storageWarned = false;
 function persist(immediate = false) {
+  const write = () => {
+    if (!saveChats(state.chats) && !storageWarned) {
+      storageWarned = true;
+      toast(t('storageFull'));
+    }
+  };
   clearTimeout(saveTimer);
-  if (immediate) { saveChats(state.chats); return; }
-  saveTimer = setTimeout(() => saveChats(state.chats), 400);
+  if (immediate) write();
+  else saveTimer = setTimeout(write, 400);
 }
 const persistSettings = () => saveSettings(state.settings);
 
@@ -99,6 +100,15 @@ function resolveProvider() {
   );
 }
 const resolveModel = (p) => (state.settings.models[p.id] || '').trim() || p.defaultModel;
+
+const GROUP_LABEL = { web_search: 'tool_web_search', web_read: 'tool_web_read', code: 'tool_code', files: 'tool_files', time: 'tool_time' };
+
+/** Tool groups that will be sent with the next request. */
+function activeGroups() {
+  const p = resolveProvider();
+  if (!p?.tools) return [];
+  return state.capabilities.filter((c) => c.available && state.settings.tools[c.id] !== false).map((c) => c.id);
+}
 
 /* ------------------------------------------------------------ i18n / theme */
 function applyTheme() {
@@ -121,6 +131,7 @@ function applyLang() {
   $('#openSettings').replaceChildren(h('span', { html: icons.settings }), t('settings'));
   $('#menuBtn').innerHTML = icons.menu;
   $('#closeSidebar').innerHTML = icons.close;
+  $('#attachBtn').innerHTML = icons.attach;
   $('#sendBtn').innerHTML = state.streaming ? icons.stop : icons.send;
   $('#sendBtn').setAttribute('aria-label', state.streaming ? t('stop') : t('send'));
 }
@@ -133,25 +144,35 @@ async function api(path, options = {}) {
   return fetch(path, { ...options, headers });
 }
 
+function showUnlock(show) {
+  $('#unlock').hidden = !show;
+  if (show) setTimeout(() => $('#unlockInput').focus(), 50);
+}
+
 async function loadProviders() {
   state.offline = false;
   state.unauthorized = false;
   try {
     const health = await (await fetch('/api/health')).json();
     state.authRequired = Boolean(health.authRequired);
-    const res = await api('/api/providers');
+    const [res, caps] = await Promise.all([api('/api/providers'), api('/api/capabilities')]);
     if (res.status === 401) {
       state.unauthorized = true;
       state.providers = [];
+      state.capabilities = [];
     } else {
       state.providers = (await res.json()).providers || [];
+      state.capabilities = caps.ok ? (await caps.json()).tools || [] : [];
     }
   } catch {
     state.offline = true;
     state.providers = [];
+    state.capabilities = [];
   }
+  showUnlock(state.unauthorized);
   renderTopbar();
   renderBanner();
+  renderComposerHint();
 }
 
 /* ----------------------------------------------------------------- sidebar */
@@ -160,7 +181,7 @@ function renderSidebar() {
   const q = state.search.trim().toLowerCase();
   const chats = [...state.chats]
     .sort((a, b) => b.updatedAt - a.updatedAt)
-    .filter((c) => !q || (c.title || '').toLowerCase().includes(q) || c.messages.some((m) => m.content.toLowerCase().includes(q)));
+    .filter((c) => !q || (c.title || '').toLowerCase().includes(q) || c.messages.some((m) => (m.content || '').toLowerCase().includes(q)));
 
   if (!chats.length) {
     list.replaceChildren(h('div', { class: 'list-empty' }, q ? t('noResults') : t('noChats')));
@@ -207,8 +228,10 @@ function deleteChat(id) {
 function chatToMarkdown(chat) {
   const lines = [`# ${chat.title || t('untitled')}`, ''];
   for (const m of chat.messages) {
-    if (m.error || !m.content) continue;
-    lines.push(`**${m.role === 'user' ? t('you') : 'Sky'}:**`, '', m.content, '');
+    if (m.error || (!m.content && !m.attachments?.length)) continue;
+    lines.push(`**${m.role === 'user' ? t('you') : 'Sky'}:**`, '');
+    if (m.attachments?.length) lines.push(m.attachments.map((a) => `- 📎 ${a.name}`).join('\n'), '');
+    if (m.content) lines.push(m.content, '');
   }
   return lines.join('\n');
 }
@@ -265,18 +288,41 @@ function renderBanner() {
   el.textContent = msg;
 }
 
+function renderComposerHint() {
+  const el = $('#composerHint');
+  const groups = activeGroups();
+  if (!groups.length) { el.hidden = true; return; }
+  el.hidden = false;
+  el.replaceChildren(
+    `${t('agentHint')}: ${groups.map((g) => t(GROUP_LABEL[g])).join(' · ')} `,
+    h('button', { type: 'button', class: 'link-btn', onclick: openSettings }, t('change')),
+  );
+}
+
 /* ---------------------------------------------------------------- messages */
+function attachmentChip(a) {
+  if (a.kind === 'image' && a.preview) {
+    return h('span', { class: 'chip chip-img', title: a.name }, h('img', { src: a.preview, alt: a.name }), h('span', {}, a.name));
+  }
+  return h('span', { class: 'chip', title: a.name }, h('span', { html: icons.file }), h('span', {}, a.name));
+}
+
 function messageNode(chat, m, index) {
   if (m.role === 'user') {
-    return h('div', { class: 'msg user' }, h('div', { class: 'bubble', dir: 'auto' }, m.content));
+    const bubble = h('div', { class: 'bubble' });
+    if (m.content) bubble.append(h('div', { class: 'bubble-text', dir: 'auto' }, m.content));
+    if (m.attachments?.length) bubble.append(h('div', { class: 'bubble-files' }, m.attachments.map(attachmentChip)));
+    return h('div', { class: 'msg user' }, bubble);
   }
   const isLast = index === chat.messages.length - 1;
-  const body = h('div', { class: 'md', dir: 'auto' });
+  const body = h('div', { class: 'parts' });
   fillAssistantBody(body, m);
   const main = h('div', { class: 'msg-main' }, body);
 
   if (m.error) main.append(h('div', { class: 'msg-error', role: 'alert' }, `${t('errorPrefix')}: ${m.error}`));
   if (m.stopped) main.append(h('div', { class: 'msg-note' }, t('stopped')));
+  if (m.note === 'step_limit') main.append(h('div', { class: 'msg-note' }, t('stepLimit')));
+  if (m.note === 'max_tokens') main.append(h('div', { class: 'msg-note' }, t('maxTokens')));
 
   if (!m.pending) {
     const actions = h('div', { class: 'msg-actions' });
@@ -292,12 +338,40 @@ function messageNode(chat, m, index) {
   return h('div', { class: 'msg assistant', 'data-id': m.id }, h('img', { class: 'avatar', src: '/assets/sky.png', alt: '', width: 30, height: 30 }), main);
 }
 
+async function downloadWorkspaceFile(name) {
+  try {
+    const res = await api(`/api/files/${name.split('/').map(encodeURIComponent).join('/')}`);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+    downloadBlob(name.split('/').pop(), await res.blob());
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+function textPart(value) {
+  const el = h('div', { class: 'md', dir: 'auto', html: renderMarkdown(value) });
+  for (const btn of el.querySelectorAll('[data-copy-code]')) btn.textContent = t('copy');
+  return el;
+}
+
 function fillAssistantBody(body, m) {
-  if (m.content) {
-    body.innerHTML = renderMarkdown(m.content);
-    for (const btn of body.querySelectorAll('[data-copy-code]')) btn.textContent = t('copy');
-  } else if (m.pending) body.innerHTML = '<div class="dots" aria-label="…"><span></span><span></span><span></span></div>';
-  else body.textContent = '';
+  const parts = m.parts?.length ? m.parts : m.content ? [{ t: 'text', v: m.content }] : [];
+  if (!parts.length) {
+    if (m.pending) body.innerHTML = '<div class="dots" aria-label="…"><span></span><span></span><span></span></div>';
+    else body.textContent = '';
+    return;
+  }
+  body.replaceChildren(
+    ...parts.map((p) =>
+      p.t === 'tool'
+        ? toolNode(p, {
+            open: openTools.has(p.id),
+            onToggle: (id, isOpen) => (isOpen ? openTools.add(id) : openTools.delete(id)),
+            onDownload: downloadWorkspaceFile,
+          })
+        : textPart(p.v),
+    ),
+  );
 }
 
 function renderThread() {
@@ -342,16 +416,38 @@ function setStreaming(on) {
 }
 
 function updateSendState() {
-  $('#sendBtn').disabled = !state.streaming && !$('#input').value.trim();
+  $('#sendBtn').disabled = !state.streaming && !$('#input').value.trim() && !state.pending.length;
 }
 
 function stopStreaming() {
   state.controller?.abort();
 }
 
+/** Messages sent to the model. Image/PDF payloads are only available for this browser session. */
+function buildHistory(chat) {
+  return chat.messages
+    .filter((m) => !m.error && (m.content || m.attachments?.length))
+    .slice(-40)
+    .map((m) => {
+      if (m.role !== 'user' || !m.attachments?.length) return { role: m.role, content: m.content };
+      const full = attachData.get(m.id);
+      const attachments = [];
+      let note = '';
+      for (const a of m.attachments) {
+        if (a.kind === 'text') attachments.push({ kind: 'text', name: a.name, text: a.text });
+        else {
+          const f = full?.find((x) => x.name === a.name && x.kind === a.kind);
+          if (f) attachments.push({ kind: f.kind, name: f.name, mediaType: f.mediaType, data: f.data });
+          else note += `\n[${t('attachGone')}: ${a.name}]`;
+        }
+      }
+      return { role: 'user', content: `${m.content || ''}${note}`.trim(), ...(attachments.length ? { attachments } : {}) };
+    });
+}
+
 async function sendMessage(text) {
   text = text.trim();
-  if (!text || state.streaming) return;
+  if ((!text && !state.pending.length) || state.streaming) return;
 
   let chat = currentChat();
   if (!chat) {
@@ -359,10 +455,17 @@ async function sendMessage(text) {
     state.chats.unshift(chat);
     state.currentId = chat.id;
   }
-  chat.messages.push({ id: crypto.randomUUID?.() || String(Date.now()), role: 'user', content: text, ts: Date.now() });
-  if (!chat.title) chat.title = titleFrom(text);
+  const msg = { id: uuid(), role: 'user', content: text, ts: Date.now() };
+  if (state.pending.length) {
+    msg.attachments = state.pending.map(persistable);
+    attachData.set(msg.id, state.pending);
+  }
+  chat.messages.push(msg);
+  if (!chat.title) chat.title = titleFrom(text || state.pending[0]?.name || '');
   chat.updatedAt = Date.now();
 
+  state.pending = [];
+  renderAttachBar();
   $('#input').value = '';
   autosize();
   await generate(chat);
@@ -375,12 +478,42 @@ function regenerate() {
   if (chat.messages.length) generate(chat);
 }
 
+function applyEvent(reply, evt) {
+  const parts = (reply.parts ||= []);
+  if (evt.delta) {
+    let last = parts[parts.length - 1];
+    if (last?.t !== 'text') {
+      if (last && reply.content) reply.content += '\n\n'; // text after a tool step starts a new paragraph
+      last = { t: 'text', v: '' };
+      parts.push(last);
+    }
+    last.v += evt.delta;
+    reply.content += evt.delta;
+  }
+  if (evt.tool) {
+    const existing = parts.find((p) => p.t === 'tool' && p.id === evt.tool.id);
+    if (existing) Object.assign(existing, evt.tool);
+    else parts.push({ t: 'tool', status: 'running', ...evt.tool });
+  }
+  if (evt.tool_result) {
+    const p = parts.find((x) => x.t === 'tool' && x.id === evt.tool_result.id);
+    if (p) {
+      p.status = evt.tool_result.error ? 'error' : 'done';
+      p.output = evt.tool_result.output;
+      if (evt.tool_result.file) p.file = evt.tool_result.file;
+    }
+  }
+  if (evt.note) reply.note = evt.note;
+}
+
 async function generate(chat) {
   const provider = resolveProvider();
-  const reply = { id: crypto.randomUUID?.() || String(Date.now() + 1), role: 'assistant', content: '', pending: true, ts: Date.now() };
+  const reply = { id: uuid(), role: 'assistant', content: '', parts: [], pending: true, ts: Date.now() };
 
   const finish = () => {
     delete reply.pending;
+    for (const p of reply.parts) if (p.t === 'tool' && p.status === 'running') p.status = 'error';
+    if (!reply.parts.length) delete reply.parts;
     chat.updatedAt = Date.now();
     persist(true);
     setStreaming(false);
@@ -388,11 +521,7 @@ async function generate(chat) {
     renderAll();
   };
 
-  const history = chat.messages
-    .filter((m) => !m.error && m.content)
-    .slice(-40)
-    .map((m) => ({ role: m.role, content: m.content }));
-
+  const history = buildHistory(chat);
   chat.messages.push(reply);
   setStreaming(true);
   persist(true);
@@ -408,7 +537,7 @@ async function generate(chat) {
   chat.model = resolveModel(provider);
   state.controller = new AbortController();
 
-  const bodyEl = () => $(`.msg[data-id="${reply.id}"] .md`);
+  const bodyEl = () => $(`.msg[data-id="${reply.id}"] .parts`);
   let frame = 0;
   const paint = () => {
     frame = 0;
@@ -423,6 +552,7 @@ async function generate(chat) {
 
   try {
     const temperature = state.settings.temperature;
+    const groups = activeGroups();
     const res = await api('/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -432,6 +562,7 @@ async function generate(chat) {
         model: chat.model,
         system: state.settings.systemPrompt || undefined,
         temperature: typeof temperature === 'number' ? temperature : undefined,
+        tools: groups.length ? groups : undefined,
         messages: history,
       }),
     });
@@ -439,7 +570,7 @@ async function generate(chat) {
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       try { msg = (await res.json()).error || msg; } catch { /* keep default */ }
-      if (res.status === 401) { state.unauthorized = true; renderBanner(); msg = t('tokenNeeded'); }
+      if (res.status === 401) { state.unauthorized = true; showUnlock(true); msg = t('tokenNeeded'); }
       throw new Error(msg);
     }
 
@@ -459,22 +590,21 @@ async function generate(chat) {
           if (!line.startsWith('data:')) continue;
           let evt;
           try { evt = JSON.parse(line.slice(5).trim()); } catch { continue; }
-          if (evt.delta) { reply.content += evt.delta; reply.pending = false; schedule(); }
           if (evt.error) throw new Error(evt.error);
-          if (evt.done) finished = true;
+          if (evt.done) { finished = true; continue; }
+          reply.pending = false;
+          applyEvent(reply, evt);
+          schedule();
         }
       }
     }
   } catch (err) {
-    if (err?.name === 'AbortError' || state.controller?.signal.aborted) {
-      reply.stopped = true;
-    } else {
-      reply.error = err?.message || String(err);
-    }
+    if (err?.name === 'AbortError' || state.controller?.signal.aborted) reply.stopped = true;
+    else reply.error = err?.message || String(err);
   }
 
   if (frame) cancelAnimationFrame(frame);
-  if (!reply.content && reply.stopped) chat.messages.pop(); // nothing was produced
+  if (!reply.content && !reply.parts.length && reply.stopped) chat.messages.pop(); // nothing was produced
   finish();
 }
 
@@ -484,6 +614,43 @@ function autosize() {
   ta.style.height = 'auto';
   ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
   updateSendState();
+}
+
+function renderAttachBar() {
+  const bar = $('#attachBar');
+  bar.hidden = !state.pending.length;
+  bar.replaceChildren(
+    ...state.pending.map((a, i) =>
+      h(
+        'span',
+        { class: `chip${a.kind === 'image' ? ' chip-img' : ''}`, title: `${a.name} (${formatSize(a.size || 0)})` },
+        a.kind === 'image' ? h('img', { src: a.preview, alt: '' }) : h('span', { html: icons.file }),
+        h('span', {}, a.name),
+        h('button', {
+          type: 'button', class: 'chip-x', 'aria-label': t('removeAttachment'), title: t('removeAttachment'),
+          html: icons.close,
+          onclick: () => { state.pending.splice(i, 1); renderAttachBar(); updateSendState(); },
+        }),
+      ),
+    ),
+  );
+  updateSendState();
+}
+
+async function addFiles(fileList) {
+  const p = resolveProvider();
+  const caps = { vision: p?.vision, pdf: p?.pdf };
+  for (const file of fileList) {
+    if (state.pending.length >= MAX_ATTACHMENTS) { toast(t('attachTooMany')); break; }
+    try {
+      const result = await prepareFile(file, caps);
+      if (result.ok) state.pending.push(result.attachment);
+      else toast(`${file.name}: ${t(result.reason)}`);
+    } catch {
+      toast(`${file.name}: ${t('attachUnsupported')}`);
+    }
+  }
+  renderAttachBar();
 }
 
 /* ---------------------------------------------------------------- settings */
@@ -503,11 +670,94 @@ function openSettings() {
 function closeSettings() {
   history.pushState(null, '', location.pathname);
   showView('chat');
+  renderComposerHint();
 }
 
 function field(label, hint, control) {
   const target = control.id ? control : control.querySelector('input,select,textarea');
   return h('div', { class: 'row' }, h('label', { for: target?.id }, label), control, hint ? h('p', { class: 'hint' }, hint) : null);
+}
+
+function toolsCard(active) {
+  const card = h('div', { class: 'card' }, h('h3', {}, t('toolsTitle')));
+  if (!active?.tools) {
+    card.append(h('p', { class: 'hint' }, t('toolsUnsupported')));
+    return card;
+  }
+  card.append(h('p', { class: 'hint' }, t('toolsHint')));
+  for (const cap of state.capabilities) {
+    const key = GROUP_LABEL[cap.id];
+    if (!key) continue;
+    const box = h('input', { type: 'checkbox', id: `tool-${cap.id}`, ...(cap.available && state.settings.tools[cap.id] !== false ? { checked: true } : {}), ...(cap.available ? {} : { disabled: true }) });
+    box.addEventListener('change', () => {
+      state.settings.tools[cap.id] = box.checked;
+      persistSettings();
+      renderComposerHint();
+    });
+    card.append(
+      h(
+        'label', { class: 'check', for: box.id },
+        box,
+        h('span', {}, h('strong', {}, t(key)), h('small', {}, `${t(`${key}_d`)}${cap.available ? '' : ` (${t('toolsOffByServer')})`}`)),
+      ),
+    );
+  }
+  return card;
+}
+
+function filesCard() {
+  const list = h('div', { class: 'files' });
+  const load = async () => {
+    try {
+      const res = await api('/api/files');
+      const { files = [] } = await res.json();
+      list.replaceChildren(
+        ...(files.length
+          ? files.map((f) =>
+              h(
+                'div', { class: 'file-row' },
+                h('span', { class: 'file-name', dir: 'ltr' }, f.name),
+                h('span', { class: 'hint', dir: 'ltr' }, formatSize(f.size)),
+                iconBtn('download', t('download'), () => downloadWorkspaceFile(f.name)),
+                iconBtn('trash', t('delete'), async () => {
+                  if (!confirm(t('confirmDelete'))) return;
+                  await api(`/api/files/${f.name.split('/').map(encodeURIComponent).join('/')}`, { method: 'DELETE' });
+                  load();
+                }),
+              ),
+            )
+          : [h('p', { class: 'hint' }, t('filesEmpty'))]),
+      );
+    } catch {
+      list.replaceChildren(h('p', { class: 'hint' }, t('offline')));
+    }
+  };
+  load();
+  return h('div', { class: 'card' }, h('h3', {}, t('filesTitle')), h('p', { class: 'hint' }, t('filesHint')), list,
+    h('div', { class: 'btn-row' }, h('button', { type: 'button', class: 'btn', onclick: load }, t('refresh'))));
+}
+
+function installCard() {
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const card = h('div', { class: 'card' }, h('h3', {}, t('installTitle')));
+  if (standalone) {
+    card.append(h('p', { class: 'hint' }, t('installed')));
+    return card;
+  }
+  card.append(h('p', { class: 'hint' }, t('installHint')));
+  if (state.installPrompt) {
+    card.append(h('div', { class: 'btn-row' }, h('button', {
+      type: 'button', class: 'btn primary',
+      onclick: async () => {
+        const ev = state.installPrompt;
+        state.installPrompt = null;
+        await ev.prompt();
+        renderSettings();
+      },
+    }, t('installBtn'))));
+  }
+  if (/iphone|ipad|ipod/i.test(navigator.userAgent)) card.append(h('p', { class: 'hint' }, t('installIos')));
+  return card;
 }
 
 function renderSettings() {
@@ -552,6 +802,7 @@ function renderSettings() {
     syncModelInput();
     renderTopbar();
     renderBanner();
+    renderSettings();
     toast(t('saved'));
   });
   modelInput.addEventListener('change', () => {
@@ -612,6 +863,8 @@ function renderSettings() {
       field(t('temperature'), t('temperatureHint'), temp),
       field(t('systemPrompt'), t('systemPromptHint'), system),
     ),
+    toolsCard(active),
+    filesCard(),
   ];
 
   if (state.authRequired) {
@@ -627,6 +880,7 @@ function renderSettings() {
   }
 
   cards.push(
+    installCard(),
     h(
       'div', { class: 'card' },
       h('h3', {}, t('appearance')),
@@ -666,6 +920,7 @@ function renderSettings() {
             if (state.streaming) stopStreaming();
             state.chats = [];
             state.currentId = null;
+            attachData.clear();
             persist(true);
             renderAll();
           },
@@ -690,6 +945,7 @@ function renderAll() {
   renderTopbar();
   renderThread();
   renderBanner();
+  renderComposerHint();
 }
 
 function route() {
@@ -712,10 +968,31 @@ function bind() {
       if (!state.streaming) sendMessage(input.value);
     }
   });
+  input.addEventListener('paste', (e) => {
+    const files = [...(e.clipboardData?.files || [])];
+    if (files.length) { e.preventDefault(); addFiles(files); }
+  });
   $('#composer').addEventListener('submit', (e) => {
     e.preventDefault();
     if (state.streaming) stopStreaming();
     else sendMessage(input.value);
+  });
+
+  // Attachments: button, drag & drop.
+  const fileInput = $('#fileInput');
+  $('#attachBtn').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => { addFiles([...fileInput.files]); fileInput.value = ''; });
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  let dragDepth = 0;
+  document.addEventListener('dragenter', (e) => { if (hasFiles(e)) { dragDepth++; $('#dropOverlay').hidden = false; } });
+  document.addEventListener('dragleave', (e) => { if (hasFiles(e) && --dragDepth <= 0) { dragDepth = 0; $('#dropOverlay').hidden = true; } });
+  document.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  document.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth = 0;
+    $('#dropOverlay').hidden = true;
+    if (location.hash !== '#/settings') addFiles([...e.dataTransfer.files]);
   });
 
   // Copy buttons inside rendered code blocks (event delegation).
@@ -728,6 +1005,24 @@ function bind() {
       setTimeout(() => { btn.textContent = t('copy'); }, 1500);
     }
   });
+
+  // Access-token unlock screen.
+  $('#unlockForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setToken($('#unlockInput').value.trim());
+    await loadProviders();
+    const err = $('#unlockErr');
+    err.hidden = !state.unauthorized;
+    err.textContent = t('unlockWrong');
+    if (!state.unauthorized) { $('#unlockInput').value = ''; renderAll(); }
+  });
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    state.installPrompt = e;
+    if (location.hash === '#/settings') renderSettings();
+  });
+  window.addEventListener('appinstalled', () => { state.installPrompt = null; });
 
   window.addEventListener('hashchange', route);
   window.addEventListener('popstate', route);
@@ -746,10 +1041,12 @@ async function init() {
   renderAll();
   route();
   await loadProviders();
-  // Translate the code-block copy label (rendered markdown is English by default).
   renderAll();
   updateSendState();
   if (location.hash === '#/settings') renderSettings();
+  if ('serviceWorker' in navigator) {
+    try { await navigator.serviceWorker.register('/sw.js'); } catch { /* offline shell is optional */ }
+  }
 }
 
 init();
