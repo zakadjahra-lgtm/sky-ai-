@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1 — 2026-12-02
+
+- Clear messages (Arabic/English) with the next step when the provider reports no API credit or an invalid key.
+
 ## 1.3.0 — 2026-12-02
 
 - **API key from the interface:** Settings → API key. The key is stored on the server machine only (file `.sky-keys.json`, mode 0600 on Linux/macOS), takes effect immediately without a restart, is never sent back to the browser and is cleared from the field after saving. Can be removed from the same screen. `SKY_LOCK_KEYS=1` disables editing on shared servers. Keys from the real environment or `.env` still win at startup.

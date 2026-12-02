@@ -275,6 +275,14 @@ function renderTopbar() {
   pill.textContent = p.id === 'demo' ? t('demoBadge') : `${p.name} · ${resolveModel(p)}`;
 }
 
+// Turn the most common provider errors into a clear next step.
+function friendlyError(msg) {
+  const s = String(msg || '');
+  if (/credit balance is too low|insufficient[_ ]quota|exceeded your current quota/i.test(s)) return `${t('errCredit')} (${s})`;
+  if (/invalid x-api-key|incorrect api key|invalid api key|authentication_error/i.test(s)) return `${t('errKey')} (${s})`;
+  return s;
+}
+
 function renderBanner() {
   const el = $('#banner');
   let msg = '';
@@ -329,7 +337,7 @@ function messageNode(chat, m, index) {
   fillAssistantBody(body, m);
   const main = h('div', { class: 'msg-main' }, body);
 
-  if (m.error) main.append(h('div', { class: 'msg-error', role: 'alert' }, `${t('errorPrefix')}: ${m.error}`));
+  if (m.error) main.append(h('div', { class: 'msg-error', role: 'alert' }, `${t('errorPrefix')}: ${friendlyError(m.error)}`));
   if (m.stopped) main.append(h('div', { class: 'msg-note' }, t('stopped')));
   if (m.note === 'step_limit') main.append(h('div', { class: 'msg-note' }, t('stepLimit')));
   if (m.note === 'max_tokens') main.append(h('div', { class: 'msg-note' }, t('maxTokens')));
