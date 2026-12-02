@@ -5,6 +5,7 @@ import { createApp } from './app.js';
 import { listProviders } from './providers/index.js';
 import { exposureProblem } from './exposure.js';
 import { baseDir, isSea } from './paths.js';
+import { loadSavedKeys } from './secrets.js';
 import { readEmbeddedText } from './assets.js';
 
 const envFile = path.join(baseDir(), '.env');
@@ -38,6 +39,9 @@ try {
 } catch {
   /* no .env file: that's fine, use the process environment */
 }
+
+// Keys saved from Settings (real environment variables and .env win).
+loadSavedKeys(listProviders().map((p) => p.info().keyEnv).filter(Boolean));
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -78,7 +82,7 @@ function start() {
     console.log(`\n  Sky is running at ${url}\n`);
     const ready = listProviders().filter((p) => p.configured() && !p.info().local).map((p) => p.id);
     console.log(ready.length ? `  Configured providers: ${ready.join(', ')}` : '  No provider configured yet: only the offline demo is available.');
-    console.log(sea ? `  Add your key in ${envFile} and restart.\n` : '  See .env.example to add an API key.\n');
+    console.log('  Add your API key in the page: Settings > API key (or in .env).\n');
 
     if (process.env.SKY_ALLOW_OPEN === '1' && !process.env.SKY_ACCESS_TOKEN) {
       console.warn('  WARNING: running without SKY_ACCESS_TOKEN on a network address (SKY_ALLOW_OPEN=1).\n');

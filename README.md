@@ -100,6 +100,10 @@ Images and PDFs are kept in memory only: **after you reload the page, earlier im
 
 Open Sky in Chrome, Edge or Safari and use *Install app* (Settings → *Install the app*) or "Add to Home Screen". Browsers require **HTTPS** for installation, except on `localhost`. See [docs/DEPLOY.md](docs/DEPLOY.md) to host it.
 
+## API key from the interface
+
+Open **Settings → API key**, paste the key and press Save. It is stored only on the machine that runs Sky (file `.sky-keys.json`, readable only by your OS user on Linux/macOS), works immediately, is never returned to the browser and is not shown again. You can remove it from the same place. It is **plain text on disk** (like a `.env` file), not encrypted, so keep the Sky folder private. On a shared server set `SKY_LOCK_KEYS=1` to disable editing from the UI. A key in the real environment or `.env` takes priority over a saved one.
+
 ## Builder mode
 
 Under the message box (Anthropic provider) switch on **Builder mode** and describe what you want: a Minecraft plugin or server setup, a Discord bot, a browser game, a 2D/3D design, a website. Sky plans it, writes the files into the `workspace` folder (visible in Settings), adds a README with the run steps, and tells you what it could not verify.

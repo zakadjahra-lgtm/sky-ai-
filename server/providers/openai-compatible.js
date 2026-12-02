@@ -31,6 +31,7 @@ export function createOpenAICompatible(cfg) {
         needsKey: cfg.needsKey !== false,
         defaultModel: this.defaultModel(),
         envVars: [cfg.keyEnv, cfg.baseUrlEnv, cfg.modelEnv].filter(Boolean),
+        keyEnv: cfg.keyEnv || null,
         tools: false,
         vision: true, // sent as image_url; the chosen model must support vision
         pdf: false,

@@ -43,6 +43,7 @@ export function createAnthropic() {
         needsKey: true,
         defaultModel: this.defaultModel(),
         envVars: ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL'],
+        keyEnv: 'ANTHROPIC_API_KEY',
         tools: true,
         vision: true,
         pdf: true,

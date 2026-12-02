@@ -155,3 +155,87 @@ test('preview: workspace folder snapshot', async () => {
   assert.equal(await (await fetch(`${app.base}${url}`)).text(), '<canvas></canvas>');
   assert.equal((await app.post('/api/preview', { dir: '../..' })).status, 400);
 });
+
+/* ---- keys saved from Settings ---- */
+test('keys: saved from Settings, never returned, used by the provider, removable', async () => {
+  const { mkdtemp: mk } = await import('node:fs/promises');
+  const { statSync, readFileSync } = await import('node:fs');
+  const secretsDir = await mk(path.join(os.tmpdir(), 'sky-keys-'));
+  process.env.SKY_SECRETS_FILE = path.join(secretsDir, 'keys.json');
+  delete process.env.ANTHROPIC_API_KEY;
+  const SECRET = `sk-ant-${'z'.repeat(40)}`;
+  try {
+    const put = (key) => fetch(`${app.base}/api/keys/anthropic`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key }) });
+
+    let list = await (await fetch(`${app.base}/api/providers`)).json();
+    let a = list.providers.find((p) => p.id === 'anthropic');
+    assert.equal(a.configured, false);
+    assert.equal(a.keyEditable, true);
+
+    assert.equal((await put('short')).status, 400);
+    assert.equal((await put('has space in it 12345')).status, 400);
+    const ok = await put(SECRET);
+    assert.equal(ok.status, 200);
+    assert.ok(!(await ok.clone().text()).includes(SECRET)); // never echoed
+
+    list = await (await fetch(`${app.base}/api/providers`)).json();
+    a = list.providers.find((p) => p.id === 'anthropic');
+    assert.equal(a.configured, true);
+    assert.equal(a.keySource, 'saved');
+    assert.ok(!JSON.stringify(list).includes(SECRET)); // never exposed to the browser
+
+    // used immediately, without a restart
+    await readEvents(await app.post('/api/chat', { provider: 'anthropic', model: 'test-model', messages: [{ role: 'user', content: 'hi' }] }));
+    assert.equal(mock.requests.at(-1).headers['x-api-key'], SECRET);
+
+    // stored privately
+    assert.equal(JSON.parse(readFileSync(process.env.SKY_SECRETS_FILE, 'utf8')).ANTHROPIC_API_KEY, SECRET);
+    if (process.platform !== 'win32') assert.equal(statSync(process.env.SKY_SECRETS_FILE).mode & 0o077, 0);
+
+    // errors never leak it
+    const bad = await app.post('/api/keys/ollama', { key: SECRET });
+    assert.equal(bad.status, 404);
+
+    // cross-origin writes are blocked, and the access token is required when set
+    const cross = await fetch(`${app.base}/api/keys/anthropic`, { method: 'PUT', headers: { 'content-type': 'application/json', origin: 'https://evil.example' }, body: JSON.stringify({ key: SECRET }) });
+    assert.equal(cross.status, 403);
+    process.env.SKY_ACCESS_TOKEN = 'a-long-enough-token';
+    assert.equal((await put(SECRET)).status, 401);
+    delete process.env.SKY_ACCESS_TOKEN;
+
+    // can be locked on shared servers
+    process.env.SKY_LOCK_KEYS = '1';
+    assert.equal((await put(SECRET)).status, 403);
+    delete process.env.SKY_LOCK_KEYS;
+
+    const del = await fetch(`${app.base}/api/keys/anthropic`, { method: 'DELETE' });
+    assert.equal(del.status, 200);
+    assert.equal((await del.json()).configured, false);
+    assert.equal(process.env.ANTHROPIC_API_KEY, undefined);
+  } finally {
+    delete process.env.SKY_SECRETS_FILE;
+    await rm(secretsDir, { recursive: true, force: true });
+  }
+});
+
+test('keys: loadSavedKeys restores a saved key unless the real environment already sets one', async () => {
+  const { loadSavedKeys, saveKey } = await import('../server/secrets.js');
+  const { mkdtemp: mk, writeFile } = await import('node:fs/promises');
+  const d = await mk(path.join(os.tmpdir(), 'sky-keys2-'));
+  process.env.SKY_SECRETS_FILE = path.join(d, 'k.json');
+  try {
+    await writeFile(process.env.SKY_SECRETS_FILE, JSON.stringify({ GROQ_API_KEY: 'gsk_saved_value_123', OPENAI_API_KEY: 'sk-saved-openai-123', EVIL: 'x' }));
+    delete process.env.GROQ_API_KEY;
+    process.env.OPENAI_API_KEY = 'from-real-env-12345';
+    loadSavedKeys(['GROQ_API_KEY', 'OPENAI_API_KEY']);
+    assert.equal(process.env.GROQ_API_KEY, 'gsk_saved_value_123');
+    assert.equal(process.env.OPENAI_API_KEY, 'from-real-env-12345'); // real env wins
+    assert.equal(process.env.EVIL, undefined); // only known names are loaded
+    assert.throws(() => saveKey('GROQ_API_KEY', 'bad key'));
+  } finally {
+    delete process.env.GROQ_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.SKY_SECRETS_FILE;
+    await rm(d, { recursive: true, force: true });
+  }
+});

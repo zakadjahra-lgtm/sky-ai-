@@ -10,6 +10,7 @@ import { buildAgentSystem, runAgent } from './agent.js';
 import { listCapabilities, resolveGroups } from './tools/index.js';
 import { createWorkspace } from './tools/workspace.js';
 import { createZip } from './zip.js';
+import { keySource, keysEditable, removeKey, saveKey, validateKey } from './secrets.js';
 import { createPreview, servePreview } from './preview.js';
 
 const MAX_BODY_BYTES = 1_000_000;
@@ -359,6 +360,29 @@ function cleanDir(value) {
   return parts.join('/');
 }
 
+async function handleKeys(req, res, url) {
+  if (!keysEditable()) throw new HttpError(403, 'Editing keys is disabled on this server (SKY_LOCK_KEYS=1)');
+  if (rateLimited(req)) throw new HttpError(429, 'Too many requests, slow down');
+  const provider = getProvider(decodeURIComponent(url.pathname.slice('/api/keys/'.length)));
+  const name = provider?.info().keyEnv;
+  if (!name) throw new HttpError(404, 'This provider does not use an API key');
+  if (req.method === 'PUT') {
+    const body = await readJson(req, 10_000);
+    if (!validateKey(body.key)) throw new HttpError(400, 'That does not look like an API key (no spaces, 8-400 characters).');
+    try {
+      saveKey(name, body.key);
+    } catch {
+      throw new HttpError(500, 'Could not save the key on the server (is the app folder writable?)');
+    }
+    return sendJson(res, 200, { ok: true, configured: provider.configured(), keySource: keySource(name) });
+  }
+  if (req.method === 'DELETE') {
+    removeKey(name);
+    return sendJson(res, 200, { ok: true, configured: provider.configured(), keySource: keySource(name) });
+  }
+  throw new HttpError(405, 'Method not allowed');
+}
+
 async function handleZip(req, res, url) {
   if (req.method !== 'GET') throw new HttpError(405, 'Method not allowed');
   const dir = cleanDir(url.searchParams.get('dir'));
@@ -454,12 +478,19 @@ export function createApp() {
       if (req.method !== 'GET' && !sameOrigin(req)) throw new HttpError(403, 'Cross-origin request blocked');
 
       if (url.pathname === '/api/providers' && req.method === 'GET') {
-        return sendJson(res, 200, { providers: listProviders().map((p) => p.info()) });
+        return sendJson(res, 200, {
+          providers: listProviders().map((p) => {
+            const info = p.info();
+            // Only whether a key exists and where it came from; the key itself is never sent.
+            return { ...info, keyEditable: Boolean(info.keyEnv) && keysEditable(), keySource: keySource(info.keyEnv) };
+          }),
+        });
       }
       if (url.pathname === '/api/models' && req.method === 'GET') return await handleModels(url, res);
       if (url.pathname === '/api/capabilities' && req.method === 'GET') {
         return sendJson(res, 200, { tools: listCapabilities() });
       }
+      if (url.pathname.startsWith('/api/keys/')) return await handleKeys(req, res, url);
       if (url.pathname === '/api/files.zip') return await handleZip(req, res, url);
       if (url.pathname === '/api/preview') return await handlePreview(req, res);
       if (url.pathname === '/api/files' || url.pathname.startsWith('/api/files/')) return await handleFiles(req, res, url);

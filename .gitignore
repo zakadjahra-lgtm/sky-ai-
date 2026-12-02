@@ -7,3 +7,4 @@ node_modules/
 coverage/
 workspace/
 dist/
+.sky-keys.json*

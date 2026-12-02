@@ -815,6 +815,45 @@ function installCard() {
   return card;
 }
 
+function keyField(providerId) {
+  const p = state.providers.find((x) => x.id === providerId);
+  if (!p?.keyEditable) return null;
+  const input = h('input', { class: 'field', id: 'setKey', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: t('keyPlaceholder'), dir: 'ltr' });
+  const send = async (method, body) => {
+    const res = await api(`/api/keys/${encodeURIComponent(p.id)}`, { method, headers: { 'content-type': 'application/json' }, body });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  };
+  const save = async () => {
+    const key = input.value.trim();
+    if (!key) return;
+    try {
+      await send('PUT', JSON.stringify({ key }));
+      input.value = ''; // the key is never kept in the page
+      await loadProviders();
+      renderSettings();
+      toast(t('keySaved'));
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+  const remove = async () => {
+    if (!confirm(t('keyConfirmRemove'))) return;
+    try {
+      await send('DELETE');
+      await loadProviders();
+      renderSettings();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+  const status = p.keySource === 'saved' ? t('keyStatusSaved') : p.keySource === 'env' ? t('keyStatusEnv') : t('keyStatusNone');
+  return field(t('apiKey'), `${status} ${t('keyHint')}`, h('div', { class: 'inline' },
+    input,
+    h('button', { type: 'button', class: 'btn primary', onclick: save }, t('keySave')),
+    p.keySource === 'saved' ? h('button', { type: 'button', class: 'btn danger', onclick: remove }, t('keyRemove')) : null));
+}
+
 function renderSettings() {
   const s = state.settings;
   const root = $('#settingsView');
@@ -914,6 +953,7 @@ function renderSettings() {
       'div', { class: 'card' },
       h('h3', {}, t('provider')),
       field(t('provider'), t('providerHint'), providerSelect),
+      keyField(providerSelect.value),
       field(t('model'), t('modelHint'), h('div', { class: 'inline' }, modelInput, h('button', { type: 'button', class: 'btn', onclick: loadModels }, t('loadModels')), modelList)),
       field(t('temperature'), t('temperatureHint'), temp),
       field(t('systemPrompt'), t('systemPromptHint'), system),

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0 — 2026-12-02
+
+- **API key from the interface:** Settings → API key. The key is stored on the server machine only (file `.sky-keys.json`, mode 0600 on Linux/macOS), takes effect immediately without a restart, is never sent back to the browser and is cleared from the field after saving. Can be removed from the same screen. `SKY_LOCK_KEYS=1` disables editing on shared servers. Keys from the real environment or `.env` still win at startup.
+- Builder mode asks 2-3 short questions with suggested options first when a request is vague.
+
 ## 1.2.0 — 2026-12-02
 
 **Builder mode** (Anthropic): a toggle under the message box that makes Sky build complete projects as files: Minecraft plugins/mods/datapacks/server setups, Discord/Telegram/Minecraft bots, browser games, 2D (SVG/canvas) and 3D (Three.js, glTF/OBJ, Blender scripts) designs, websites and tools. It writes files into the workspace, adds a README with run steps, and says honestly what it could not test.
