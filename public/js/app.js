@@ -291,12 +291,22 @@ function renderBanner() {
 function renderComposerHint() {
   const el = $('#composerHint');
   const groups = activeGroups();
-  if (!groups.length) { el.hidden = true; return; }
+  const canBuild = Boolean(resolveProvider()?.tools);
+  if (!groups.length && !canBuild) { el.hidden = true; return; }
   el.hidden = false;
-  el.replaceChildren(
-    `${t('agentHint')}: ${groups.map((g) => t(GROUP_LABEL[g])).join(' · ')} `,
-    h('button', { type: 'button', class: 'link-btn', onclick: openSettings }, t('change')),
-  );
+  const parts = [];
+  if (canBuild) {
+    const on = state.settings.builder === true;
+    parts.push(h('button', {
+      type: 'button', class: 'chip-btn', 'aria-pressed': String(on), title: t('builderHint'),
+      onclick: () => { state.settings.builder = !on; persistSettings(); renderComposerHint(); },
+    }, h('span', { html: icons.build }), t('builder')), ' ');
+  }
+  if (groups.length) {
+    parts.push(`${t('agentHint')}: ${groups.map((g) => t(GROUP_LABEL[g])).join(' · ')} `,
+      h('button', { type: 'button', class: 'link-btn', onclick: openSettings }, t('change')));
+  }
+  el.replaceChildren(...parts);
 }
 
 /* ---------------------------------------------------------------- messages */
@@ -351,6 +361,7 @@ async function downloadWorkspaceFile(name) {
 function textPart(value) {
   const el = h('div', { class: 'md', dir: 'auto', html: renderMarkdown(value) });
   for (const btn of el.querySelectorAll('[data-copy-code]')) btn.textContent = t('copy');
+  for (const btn of el.querySelectorAll('[data-preview-code]')) btn.textContent = t('preview');
   return el;
 }
 
@@ -563,6 +574,7 @@ async function generate(chat) {
         system: state.settings.systemPrompt || undefined,
         temperature: typeof temperature === 'number' ? temperature : undefined,
         tools: groups.length ? groups : undefined,
+        builder: state.settings.builder === true && provider.tools ? true : undefined,
         messages: history,
       }),
     });
@@ -705,6 +717,45 @@ function toolsCard(active) {
   return card;
 }
 
+async function openPreview(payload) {
+  try {
+    const res = await api('/api/preview', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    showPreview(data.url);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+const previewFiles = (files) => openPreview({ files });
+
+function showPreview(url) {
+  document.querySelector('.preview-modal')?.remove();
+  const close = () => { modal.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const frame = h('iframe', { class: 'preview-frame', title: t('preview'), src: url, sandbox: 'allow-scripts allow-pointer-lock allow-modals allow-forms' });
+  const modal = h('div', { class: 'preview-modal', onclick: (e) => { if (e.target === modal) close(); } },
+    h('div', { class: 'preview-box', role: 'dialog', 'aria-label': t('preview') },
+      h('div', { class: 'preview-bar' },
+        h('strong', {}, t('preview')),
+        h('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener noreferrer' }, t('openTab')),
+        iconBtn('close', t('close'), close)),
+      frame,
+      h('div', { class: 'preview-note' }, t('previewNote'))));
+  document.addEventListener('keydown', onKey);
+  document.body.append(modal);
+}
+
+async function downloadZip(dir = '') {
+  try {
+    const res = await api(`/api/files.zip${dir ? `?dir=${encodeURIComponent(dir)}` : ''}`);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+    downloadBlob(`${dir.split('/').pop() || 'sky-workspace'}.zip`, await res.blob());
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
 function filesCard() {
   const list = h('div', { class: 'files' });
   const load = async () => {
@@ -718,6 +769,9 @@ function filesCard() {
                 'div', { class: 'file-row' },
                 h('span', { class: 'file-name', dir: 'ltr' }, f.name),
                 h('span', { class: 'hint', dir: 'ltr' }, formatSize(f.size)),
+                ...(/\.html?$/i.test(f.name)
+                  ? [iconBtn('play', t('preview'), () => openPreview({ dir: f.name.includes('/') ? f.name.slice(0, f.name.lastIndexOf('/')) : '' }))]
+                  : []),
                 iconBtn('download', t('download'), () => downloadWorkspaceFile(f.name)),
                 iconBtn('trash', t('delete'), async () => {
                   if (!confirm(t('confirmDelete'))) return;
@@ -734,7 +788,8 @@ function filesCard() {
   };
   load();
   return h('div', { class: 'card' }, h('h3', {}, t('filesTitle')), h('p', { class: 'hint' }, t('filesHint')), list,
-    h('div', { class: 'btn-row' }, h('button', { type: 'button', class: 'btn', onclick: load }, t('refresh'))));
+    h('div', { class: 'btn-row' }, h('button', { type: 'button', class: 'btn', onclick: load }, t('refresh')),
+      h('button', { type: 'button', class: 'btn', onclick: () => downloadZip() }, t('downloadZip'))));
 }
 
 function installCard() {
@@ -993,6 +1048,17 @@ function bind() {
     dragDepth = 0;
     $('#dropOverlay').hidden = true;
     if (location.hash !== '#/settings') addFiles([...e.dataTransfer.files]);
+  });
+
+  // Live preview of html/svg code blocks (sandboxed iframe).
+  $('#thread').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-preview-code]');
+    if (!btn) return;
+    const block = btn.closest('.code-block');
+    const lang = block?.querySelector('.code-lang')?.textContent?.toLowerCase() || '';
+    let code = block?.querySelector('code')?.textContent || '';
+    if (lang === 'svg') code = `<!doctype html><meta charset="utf-8"><body>${code}</body>`;
+    previewFiles({ 'index.html': code });
   });
 
   // Copy buttons inside rendered code blocks (event delegation).

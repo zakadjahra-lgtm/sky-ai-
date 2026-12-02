@@ -1,6 +1,6 @@
 /* Sky service worker: makes the app installable and lets the interface open offline.
  * Strategy: network first (always fresh when online), cache as fallback. /api/* is never cached. */
-const CACHE = 'sky-shell-v1.1.2';
+const CACHE = 'sky-shell-v1.2.0';
 const SHELL = [
   '/', '/index.html', '/manifest.webmanifest', '/css/style.css',
   '/js/app.js', '/js/markdown.js', '/js/i18n.js', '/js/icons.js', '/js/store.js', '/js/dom.js', '/js/attachments.js', '/js/steps.js',
@@ -22,7 +22,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   const url = new URL(req.url);
-  if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/preview/')) return;
 
   event.respondWith(
     fetch(req)

@@ -100,6 +100,14 @@ Images and PDFs are kept in memory only: **after you reload the page, earlier im
 
 Open Sky in Chrome, Edge or Safari and use *Install app* (Settings → *Install the app*) or "Add to Home Screen". Browsers require **HTTPS** for installation, except on `localhost`. See [docs/DEPLOY.md](docs/DEPLOY.md) to host it.
 
+## Builder mode
+
+Under the message box (Anthropic provider) switch on **Builder mode** and describe what you want: a Minecraft plugin or server setup, a Discord bot, a browser game, a 2D/3D design, a website. Sky plans it, writes the files into the `workspace` folder (visible in Settings), adds a README with the run steps, and tells you what it could not verify.
+
+- **Preview** button on `html`/`svg` code blocks and on HTML files in Settings opens the project in an isolated sandbox (no access to Sky or your account; network only to cdnjs/jsDelivr/unpkg so Three.js and similar libraries load).
+- **Download all (ZIP)** in Settings → Workspace files.
+- Honest limits: Sky cannot run Java, Python, Minecraft or Discord code itself, so those projects are written but **not executed or tested by Sky**; you run them on your machine. Quality depends on the model you choose. Previews cannot use `localStorage` (sandbox).
+
 ## Windows
 
 Download **`Sky.exe`** from the [Releases page](https://github.com/zakadjahra-lgtm/sky-ai-/releases) and double-click it. It is a single file with the UI embedded: on first run it creates `.env` next to the exe (add your `ANTHROPIC_API_KEY`, then restart) and opens your browser at `http://127.0.0.1:3000`. Without a key it runs the offline demo. Workspace files go in a `workspace` folder next to the exe.

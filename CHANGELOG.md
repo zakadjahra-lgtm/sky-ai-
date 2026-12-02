@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 — 2026-12-02
+
+**Builder mode** (Anthropic): a toggle under the message box that makes Sky build complete projects as files: Minecraft plugins/mods/datapacks/server setups, Discord/Telegram/Minecraft bots, browser games, 2D (SVG/canvas) and 3D (Three.js, glTF/OBJ, Blender scripts) designs, websites and tools. It writes files into the workspace, adds a README with run steps, and says honestly what it could not test.
+
+- **Preview:** `html`/`svg` code blocks and workspace HTML projects open in a sandboxed iframe (no access to Sky, no network except a few CDNs).
+- **Download ZIP** of the whole workspace or one project folder (`/api/files.zip?dir=`).
+- Agent step limit raised to 30 in Builder mode.
+- 75+ automated tests.
+
 ## 1.1.2 — 2026-12-01
 
 - **Identity:** Sky now always introduces itself as Sky AI by marwandjahra, on every provider, instead of the underlying model's brand (it answered "I am ChatGPT" with an OpenAI-compatible provider).

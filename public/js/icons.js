@@ -15,5 +15,7 @@ export const icons = {
   close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
   attach: svg('<path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.5-7.5"/>'),
   file: svg('<path d="M6 3h8l4 4v14H6zM14 3v4h4"/>'),
+  play: svg('<path d="M8 5l11 7-11 7z" fill="currentColor"/>'),
+  build: svg('<path d="M14.5 6.5l3 3M4 20l1-4L16 5l3 3L8 19zM13 8l3 3"/>'),
   back: svg('<path d="M15 5l-7 7 7 7"/>'),
 };

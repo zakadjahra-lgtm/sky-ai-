@@ -12,6 +12,7 @@ export const DEFAULT_SETTINGS = {
   temperature: null, // null = provider default
   systemPrompt: '',
   tools: {}, // groupId -> false when the user switched it off (default: on when available)
+  builder: false, // Builder mode: build complete projects as files
   theme: 'auto',
   lang: 'ar',
 };

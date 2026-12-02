@@ -67,3 +67,10 @@ test('never emits inline style attributes or event handlers', () => {
   assert.ok(!/\sstyle=/.test(html));
   assert.ok(!/\son\w+=/.test(html));
 });
+
+test('html and svg code blocks get a Preview button, other languages do not', () => {
+  assert.ok(renderMarkdown('```html\n<b>x</b>\n```').includes('data-preview-code'));
+  assert.ok(renderMarkdown('```SVG\n<svg/>\n```').includes('data-preview-code'));
+  assert.ok(!renderMarkdown('```js\nlet a\n```').includes('data-preview-code'));
+  assert.ok(renderMarkdown('```js\nlet a\n```').includes('data-copy-code'));
+});

@@ -81,7 +81,8 @@ function codeBlock(lang, code) {
   const label = lang ? escapeHtml(lang) : 'code';
   return (
     `<div class="code-block"><div class="code-head"><span class="code-lang">${label}</span>` +
-    `<button type="button" class="copy-btn" data-copy-code>Copy</button></div>` +
+    `<span class="code-actions">${/^(html?|svg)$/i.test(lang || '') ? '<button type="button" class="copy-btn" data-preview-code>Preview</button>' : ''}` +
+    `<button type="button" class="copy-btn" data-copy-code>Copy</button></span></div>` +
     `<pre><code>${escapeHtml(code)}</code></pre></div>`
   );
 }

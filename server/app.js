@@ -9,6 +9,8 @@ import { AttachmentError, validateAttachments } from './attachments.js';
 import { buildAgentSystem, runAgent } from './agent.js';
 import { listCapabilities, resolveGroups } from './tools/index.js';
 import { createWorkspace } from './tools/workspace.js';
+import { createZip } from './zip.js';
+import { createPreview, servePreview } from './preview.js';
 
 const MAX_BODY_BYTES = 1_000_000;
 const MAX_CHAT_BODY_BYTES = 26_000_000; // room for base64 attachments
@@ -235,9 +237,11 @@ async function handleChat(req, res) {
       throw new HttpError(400, err.message);
     }
   }
+  const builder = body.builder === true && Boolean(provider.supportsTools);
+  if (builder && !groupIds.includes('files')) groupIds = resolveGroups([...groupIds, 'files']).groups; // Builder needs the file tools
   const agentMode = Boolean(provider.supportsTools) && groupIds.length > 0;
   // Every provider gets Sky's identity; tool instructions are added only in agent mode.
-  system = buildAgentSystem({ userSystem: system, model, groups: agentMode ? groupIds : [] });
+  system = buildAgentSystem({ userSystem: system, model, groups: agentMode ? groupIds : [], builder });
 
   const ac = new AbortController();
   res.on('close', () => {
@@ -245,7 +249,7 @@ async function handleChat(req, res) {
   });
 
   const source = agentMode
-    ? runAgent({ provider, messages, system, model, temperature, groupIds, signal: ac.signal })
+    ? runAgent({ provider, messages, system, model, temperature, groupIds, signal: ac.signal, builder })
     : provider.stream({ messages, system, model, temperature, signal: ac.signal });
   const iterator = asEvents(source)[Symbol.asyncIterator]();
 
@@ -334,6 +338,71 @@ async function handleFiles(req, res, url) {
   throw new HttpError(405, 'Method not allowed');
 }
 
+
+async function collectWorkspace(dir) {
+  const ws = createWorkspace();
+  const prefix = dir ? `${dir.replace(/\/+$/, '')}/` : '';
+  const out = [];
+  for (const f of await ws.list()) {
+    if (prefix && !f.name.startsWith(prefix)) continue;
+    const located = await ws.locate(f.name);
+    out.push({ name: prefix ? f.name.slice(prefix.length) : f.name, data: await readFile(located.full) });
+  }
+  return out;
+}
+
+function cleanDir(value) {
+  if (value == null || value === '') return '';
+  if (typeof value !== 'string' || value.length > 120 || value.includes('\0') || value.includes('\\')) throw new HttpError(400, 'Bad folder');
+  const parts = value.split('/').filter(Boolean);
+  if (parts.some((p) => p === '.' || p === '..')) throw new HttpError(400, 'Bad folder');
+  return parts.join('/');
+}
+
+async function handleZip(req, res, url) {
+  if (req.method !== 'GET') throw new HttpError(405, 'Method not allowed');
+  const dir = cleanDir(url.searchParams.get('dir'));
+  const files = await collectWorkspace(dir);
+  if (!files.length) throw new HttpError(404, 'No files to download');
+  const zip = createZip(files);
+  const name = (dir.split('/').pop() || 'sky-workspace').replace(/[^\w.-]+/g, '_');
+  res.writeHead(200, {
+    'content-type': 'application/zip',
+    'content-length': zip.length,
+    'content-disposition': `attachment; filename="${name}.zip"`,
+    'cache-control': 'no-store',
+  });
+  res.end(zip);
+}
+
+async function handlePreview(req, res) {
+  if (req.method !== 'POST') throw new HttpError(405, 'Method not allowed');
+  const body = await readJson(req, 3_000_000);
+  let files;
+  if (body.files && typeof body.files === 'object' && !Array.isArray(body.files)) {
+    files = Object.entries(body.files).map(([name, content]) => {
+      if (typeof content !== 'string') throw new HttpError(400, 'File contents must be strings');
+      return { name, data: Buffer.from(content, 'utf8') };
+    });
+  } else {
+    files = await collectWorkspace(cleanDir(body.dir));
+  }
+  try {
+    const { token, entry } = createPreview(files);
+    return sendJson(res, 200, { url: `/preview/${token}/${entry.split('/').map(encodeURIComponent).join('/')}` });
+  } catch (err) {
+    throw new HttpError(400, err.message);
+  }
+}
+
+function handlePreviewFile(req, res, url) {
+  const r = servePreview(url.pathname, req.headers.host);
+  if (r.status !== 200) throw new HttpError(r.status, 'Not found');
+  res.removeHeader('X-Frame-Options');
+  res.writeHead(200, r.headers);
+  res.end(req.method === 'HEAD' ? undefined : r.body);
+}
+
 async function serveStatic(req, res, url) {
   let pathname;
   try {
@@ -363,6 +432,11 @@ export function createApp() {
     try {
       const url = new URL(req.url, 'http://localhost');
 
+      if (url.pathname.startsWith('/preview/')) {
+        if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Method not allowed');
+        return handlePreviewFile(req, res, url);
+      }
+
       if (!url.pathname.startsWith('/api/')) {
         if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Method not allowed');
         return await serveStatic(req, res, url);
@@ -386,6 +460,8 @@ export function createApp() {
       if (url.pathname === '/api/capabilities' && req.method === 'GET') {
         return sendJson(res, 200, { tools: listCapabilities() });
       }
+      if (url.pathname === '/api/files.zip') return await handleZip(req, res, url);
+      if (url.pathname === '/api/preview') return await handlePreview(req, res);
       if (url.pathname === '/api/files' || url.pathname.startsWith('/api/files/')) return await handleFiles(req, res, url);
       if (url.pathname === '/api/chat' && req.method === 'POST') {
         if (rateLimited(req)) throw new HttpError(429, 'Too many requests, slow down');
